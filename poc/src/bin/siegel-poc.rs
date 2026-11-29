@@ -21,6 +21,13 @@ use voprf::{BlindedElement, EvaluationElement, OprfClient, Ristretto255};
 const ELEMENT_LEN: usize = 32;
 /// Put in front of every name, so codes from this PoC can never equal codes from a later version.
 const DOMAIN_PREFIX: &[u8] = b"siegel-poc-v1|";
+/// How many hex characters of each code are printed.
+///
+/// A full code is 128 hex characters, too long to read or compare by eye. 8 characters
+/// (32 bits) are enough to see at a glance which lines look alike; two different codes share
+/// the same 8 characters only about once in 4 billion. The `equal:` line never relies on this
+/// prefix: it compares the full 64-byte codes.
+const SHOWN_HEX: usize = 8;
 
 #[derive(Parser)]
 #[command(about = "Client for the Siegel proof of concept of the two-server OPRF (fictitious data only)")]
@@ -98,14 +105,59 @@ fn match_code(http: &Client, url_a: &str, url_b: &str, x: &[u8]) -> Vec<u8> {
     oprf_round(http, "B", url_b, &y)
 }
 
+/// Groups the 1-based indices of equal codes, e.g. codes [c, c, d] -> [[1, 2]].
+/// Only groups with at least two members are returned, in order of their first index.
+fn equal_groups(codes: &[Vec<u8>]) -> Vec<Vec<usize>> {
+    let mut grouped = vec![false; codes.len()];
+    let mut groups = Vec::new();
+    for i in 0..codes.len() {
+        if grouped[i] {
+            continue;
+        }
+        // Full 64-byte comparison, never the printed 8-character prefix.
+        let group: Vec<usize> = (i..codes.len()).filter(|&j| codes[j] == codes[i]).collect();
+        for &j in &group {
+            grouped[j] = true;
+        }
+        if group.len() > 1 {
+            groups.push(group.iter().map(|j| j + 1).collect());
+        }
+    }
+    groups
+}
+
 fn main() {
     let Command::Match { server_a, server_b, names } = Cli::parse().command;
     let http = Client::new();
 
-    for name in &names {
-        // x = prefix + the name exactly as typed, as UTF-8 bytes.
-        let x = [DOMAIN_PREFIX, name.as_bytes()].concat();
-        let code = match_code(&http, &server_a, &server_b, &x);
-        println!("{name}  {}", to_hex(&code));
+    // Compute every code first, then print: nothing is printed unless every name got its code.
+    let codes: Vec<Vec<u8>> = names
+        .iter()
+        .map(|name| {
+            // x = prefix + the name exactly as typed, as UTF-8 bytes.
+            let x = [DOMAIN_PREFIX, name.as_bytes()].concat();
+            match_code(&http, &server_a, &server_b, &x)
+        })
+        .collect();
+
+    // One line per name: index, name (padded so the codes line up), first 8 hex characters.
+    //   1  Anna Schmidt  3f9a1c2e
+    //   2  Anna Schmidt  3f9a1c2e
+    //   3  Anna Schmid   b71d09aa
+    let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    for (i, (name, code)) in names.iter().zip(&codes).enumerate() {
+        println!("{}  {name:<width$}  {}", i + 1, &to_hex(code)[..SHOWN_HEX]);
+    }
+
+    // Last line: groups of equal codes, e.g. "equal: 1=2" or "equal: 1=2 3=5", or "equal: none".
+    let groups = equal_groups(&codes);
+    if groups.is_empty() {
+        println!("equal: none");
+    } else {
+        let text: Vec<String> = groups
+            .iter()
+            .map(|g| g.iter().map(usize::to_string).collect::<Vec<_>>().join("="))
+            .collect();
+        println!("equal: {}", text.join(" "));
     }
 }
