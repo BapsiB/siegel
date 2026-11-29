@@ -1,5 +1,8 @@
 //! Tests T1 to T6 from PLAN.md.
 
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+
 use rand_core::OsRng;
 use voprf::{Group, OprfClient, OprfServer, Ristretto255};
 
@@ -107,5 +110,161 @@ fn blinding_cancels_out() {
         assert_ne!(received[0], received[1], "{name}: server saw the same value twice");
         assert_ne!(received[1], received[2], "{name}: server saw the same value twice");
         assert_ne!(received[0], received[2], "{name}: server saw the same value twice");
+    }
+}
+
+/// A running `oprf-server`. Dropping it kills the process.
+struct Server {
+    child: Child,
+    stdout: BufReader<ChildStdout>,
+    url: String,
+}
+
+impl Server {
+    /// Kills the server and returns everything it printed after the `listening` line.
+    fn stop_and_read_log(&mut self) -> String {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let mut log = String::new();
+        self.stdout.read_to_string(&mut log).expect("cannot read server stdout");
+        log
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts `oprf-server --name <name> --port 0` and waits for its `listening` line, which the
+/// server prints only once its socket is open. The operating system picks the port.
+fn start_server(name: &str) -> Server {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oprf-server"))
+        .args(["--name", name, "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("cannot start oprf-server");
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    let mut line = String::new();
+    stdout.read_line(&mut line).expect("cannot read server stdout");
+    let prefix = format!("[{name}] listening on ");
+    let addr = line
+        .trim_end()
+        .strip_prefix(&prefix)
+        .unwrap_or_else(|| panic!("server {name}: unexpected first line {line:?}"));
+    let url = format!("http://{addr}");
+
+    Server { child, stdout, url }
+}
+
+/// Runs `siegel-poc match --server-a <a> --server-b <b> <names>` and returns its exit status,
+/// stdout and stderr.
+fn run_client(a: &str, b: &str, names: &[&str]) -> (ExitStatus, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_siegel-poc"))
+        .args(["match", "--server-a", a, "--server-b", b])
+        .args(names)
+        .output()
+        .expect("cannot run siegel-poc");
+    (
+        output.status,
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// The last stdout line, e.g. "equal: 1=2".
+fn last_line(stdout: &str) -> &str {
+    stdout.lines().last().unwrap_or("")
+}
+
+#[test]
+fn t2_same_name_matches() {
+    let (a, b) = (start_server("A"), start_server("B"));
+    let (status, stdout, stderr) = run_client(&a.url, &b.url, &["Anna Schmidt", "Anna Schmidt"]);
+
+    assert!(status.success(), "exit {status}, stderr: {stderr}");
+    assert_eq!(last_line(&stdout), "equal: 1=2", "stdout:\n{stdout}");
+}
+
+#[test]
+fn t3_different_names_do_not_match() {
+    let (a, b) = (start_server("A"), start_server("B"));
+    let (status, stdout, stderr) =
+        run_client(&a.url, &b.url, &["Anna Schmidt", "Anna Schmid", "anna schmidt"]);
+
+    assert!(status.success(), "exit {status}, stderr: {stderr}");
+    assert_eq!(last_line(&stdout), "equal: none", "stdout:\n{stdout}");
+}
+
+#[test]
+fn t4_no_code_without_both_servers() {
+    for stopped in ["A", "B"] {
+        let (mut a, mut b) = (start_server("A"), start_server("B"));
+        match stopped {
+            "A" => a.stop_and_read_log(),
+            _ => b.stop_and_read_log(),
+        };
+        let (status, stdout, stderr) = run_client(&a.url, &b.url, &["Anna Schmidt"]);
+
+        assert!(!status.success(), "server {stopped} stopped: client exited 0");
+        assert_eq!(stdout, "", "server {stopped} stopped: client printed to stdout");
+        assert!(
+            stderr.contains(&format!("server {stopped} at ")),
+            "server {stopped} stopped: stderr does not name it: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn t5_server_sees_fresh_values() {
+    let (mut a, b) = (start_server("A"), start_server("B"));
+    let (status, stdout, stderr) = run_client(&a.url, &b.url, &["Anna Schmidt", "Anna Schmidt"]);
+    assert!(status.success(), "exit {status}, stderr: {stderr}");
+    assert_eq!(last_line(&stdout), "equal: 1=2", "stdout:\n{stdout}");
+
+    let log = a.stop_and_read_log();
+    let received: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("[A] received "))
+        .collect();
+    assert_eq!(received.len(), 2, "A's log:\n{log}");
+    assert_ne!(received[0], received[1], "A saw the same value twice:\n{log}");
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn t6_servers_never_see_names() {
+    let names = ["Anna Schmidt", "Anna Schmidt", "Anna Schmid", "anna schmidt"];
+    let (mut a, mut b) = (start_server("A"), start_server("B"));
+    let (status, _, stderr) = run_client(&a.url, &b.url, &names[..2]);
+    assert!(status.success(), "exit {status}, stderr: {stderr}");
+    let (status, _, stderr) = run_client(&a.url, &b.url, &names[1..]);
+    assert!(status.success(), "exit {status}, stderr: {stderr}");
+
+    let logs = [("A", a.stop_and_read_log()), ("B", b.stop_and_read_log())];
+    // Both logs must hold the requests, or the search below would pass trivially.
+    for (server, log) in &logs {
+        assert!(log.contains("received "), "{server}'s log has no requests:\n{log}");
+    }
+
+    for name in names {
+        let x = [b"siegel-poc-v1|".as_slice(), name.as_bytes()].concat();
+        let forbidden = [
+            name.to_string(),
+            String::from_utf8(x.clone()).unwrap(),
+            to_hex(name.as_bytes()),
+            to_hex(&x),
+        ];
+        for (server, log) in &logs {
+            for f in &forbidden {
+                assert!(!log.contains(f.as_str()), "{server}'s log contains {f:?}:\n{log}");
+            }
+        }
     }
 }
