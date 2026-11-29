@@ -59,6 +59,26 @@ async fn evaluate(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         .into_response()
 }
 
+/// `POST /evaluate-plain`: takes the input `x` itself (not blinded) and returns the 64-byte
+/// OPRF output `hash(x, key · point(x))`, computed in one go by `voprf`'s `OprfServer::evaluate`.
+async fn evaluate_plain(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    println!("[{}] received plain {}", state.name, to_hex(&body));
+
+    // voprf refuses inputs longer than 65,535 bytes; an empty name makes no sense either.
+    if body.is_empty() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Ok(output) = state.server.evaluate(&body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+
+    (
+        [(header::CONTENT_TYPE, "application/octet-stream")],
+        output.to_vec(),
+    )
+        .into_response()
+}
+
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
@@ -77,6 +97,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/evaluate", post(evaluate))
+        .route("/evaluate-plain", post(evaluate_plain))
         .with_state(state);
     axum::serve(listener, app).await.expect("server failed");
 }
