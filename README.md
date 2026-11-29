@@ -2,7 +2,7 @@
 
 **Sealed reports of abuse of power that find each other.**
 
-> **Status:** architecture and threat model. A first proof of concept is in progress.
+> **Status:** architecture and threat model. A first proof of concept is in progress and planned for mid-December 2026.
 > Siegel is **not** ready for real reports. Please do not enter real names or real cases.
 
 ## What Siegel does
@@ -19,12 +19,12 @@ The first pilot is planned at arts universities in Berlin.
 ## How it works
 
 1. **Hosting.** Universities can run Siegel on their own server as a ready Docker package, or link to our hosted version.
-2. **Sign-up.** Users confirm their university e-mail with a code. Semaphore then gives them an anonymous membership proof: Siegel knows they belong to the university, but not who they are. A recovery phrase restores access on a new device.
+2. **Sign-up.** Users confirm their university e-mail with a code. Semaphore then gives them an anonymous membership proof: Siegel knows they belong to the university, but not who they are. A passphrase restores access on a new device.
 3. **Writing a report.** The report is encrypted on the device with libsodium.js. Only its fingerprint (hash) is timestamped (RFC 3161), so people can later prove what the report said and when, without revealing it.
-4. **Naming the person.** The accused person's name is normalised and turned into a code. Two servers encrypt this code together with an OPRF (RFC 9497), so no single operator can test names. Nobody can report the same person twice.
+4. **Naming the person.** The accused person's name is normalised, then two servers turn it into a code together with an OPRF (RFC 9497), so no single operator can test names. Nobody can report the same person twice.
 5. **Visibility.** Each report is *silent*, *visible* or *record only*. A person learns about others only if those others chose *visible*. A *record only* report never takes part in matching.
 6. **Matching.** Codes are compared weekly at a random time, so the timing does not show who reported.
-7. **After a match.** When two reports match and both people agree, they can open an anonymous end-to-end encrypted chat. Each chat key stays on the device (IndexedDB).
+7. **After a match.** When two reports match and both people agree, they are connected through an anonymous end-to-end encrypted mailbox. Each mailbox key stays on the device (IndexedDB).
 
 ## Stack
 
@@ -45,13 +45,13 @@ The first pilot is planned at arts universities in Berlin.
 
 | Weeks | Milestone |
 | --- | --- |
-| 1–4 | Finish the threat model, legal assessment with universities as operators, data protection impact assessment, protocol specification |
-| 5–10 | Two-server OPRF, anonymous credentials via university e-mail, and a check that nobody can report the same person twice |
-| 11–16 | Web app with encrypted statements, timestamps, visibility rules and weekly matching |
-| 17–21 | Encrypted chat, tests with fictitious cases, usability tests with students and counsellors |
-| 22–26 | Security review and fixes, documentation, public demo |
+| 1–4 | Threat model, study of legal constraints in collaboration with universities, data protection impact assessment (DPIA), protocol specification |
+| 5–10 | Two-server OPRF, anonymous credentials via university e-mail, and a check with Semaphore that nobody can report the same person twice |
+| 11–17 | Web app with encrypted reports, timestamps, visibility rules and weekly matching |
+| 18–21 | Encrypted mailbox, tests with fictitious cases, usability tests with students and counsellors |
+| 22–26 | Independent security review and fixes, documentation, public demo |
 
-During the prototype, both OPRF servers are run by our team and only fictitious data is used. Before real use, the two servers must be run by two independent parties, for example a university and our team.
+During the prototype, both OPRF servers are run by our team and only fictitious data is used. Before real use, the two servers must be run by two independent parties, for example two universities, or a university and our team.
 
 ## Threat model
 
@@ -59,14 +59,15 @@ See [THREAT_MODEL.md](THREAT_MODEL.md). It lists what Siegel protects against, h
 
 ## Prior work
 
-- **Callisto** (US non-profit): matches reports at American universities; matched people are contacted by Callisto's lawyers. Code: callisto-core (AGPL-3.0).
+- **Callisto** (US non-profit): matches reports at American universities; matched people are contacted by Callisto's lawyers. Code: callisto-core (AGPL-3.0), not actively developed since 2021.
 - **WhoToo**: Kuykendall, Krawczyk and Rabin, *Cryptography for #MeToo*, Proceedings on Privacy Enhancing Technologies 2019.
+- **SAE**: Arun, Kate, Garg, Druschel and Bhattacharjee, *Finding Safety in Numbers with Secure Allegation Escrows*, NDSS 2020. A research protocol for matching reports, not developed into usable software.
 - **Information escrows**: Ayres and Unkovic, *Information Escrows*, Michigan Law Review 2012.
 
 ## Team
 
-- Baptiste Bohelay – project lead, development
-- Maja Olenderek – coordination, user research, contact with universities
+- Baptiste Bohelay – project lead, development (protocol, servers, web app, mailbox)
+- Maja Olenderek – coordination, user research, contact with universities, outreach
 
 ## License
 
