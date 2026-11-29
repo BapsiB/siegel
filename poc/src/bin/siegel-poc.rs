@@ -12,9 +12,14 @@
 //! `(point(x) · r) · keyA / r == point(x) · keyA`. So each server only sees random-looking
 //! values, and the code can only be computed when both servers answer.
 
+use std::error::Error;
+use std::process::ExitCode;
+use std::time::Duration;
+
 use clap::{Parser, Subcommand};
 use rand_core::OsRng;
 use reqwest::blocking::Client;
+use reqwest::StatusCode;
 use voprf::{BlindedElement, EvaluationElement, OprfClient, Ristretto255};
 
 /// Length of a serialized ristretto255 element: what we send and what we expect back.
@@ -56,51 +61,70 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Sends one blinded element to the server at `url` and returns its evaluated element.
-/// `label` (A or B) is only used in messages.
+/// Turns an error and all its causes into one line, e.g.
+/// "error sending request for url (...): client error (Connect): ... Connection refused".
+/// reqwest's top-level message alone hides the useful part, which is in the causes.
+fn describe(err: &dyn Error) -> String {
+    let mut text = err.to_string();
+    let mut cause = err.source();
+    while let Some(c) = cause {
+        text.push_str(": ");
+        text.push_str(&c.to_string());
+        cause = c.source();
+    }
+    text
+}
+
+/// Sends one blinded element to the server at `url` and returns its evaluated element,
+/// or the reason it failed.
 ///
-/// The answer must be exactly 32 bytes: `deserialize` reads the first 32 bytes and silently
-/// ignores the rest, so the length is checked here (Pitfall 1 in PLAN.md).
+/// The answer must have status 200 and be exactly 32 bytes: `deserialize` reads the first
+/// 32 bytes and silently ignores the rest, so the length is checked here (Pitfall 1 in PLAN.md).
 fn evaluate_at(
     http: &Client,
-    label: &str,
     url: &str,
     blinded: &BlindedElement<Ristretto255>,
-) -> EvaluationElement<Ristretto255> {
+) -> Result<EvaluationElement<Ristretto255>, String> {
     let endpoint = format!("{}/evaluate", url.trim_end_matches('/'));
     let response = http
         .post(endpoint)
         .body(blinded.serialize().to_vec())
         .send()
-        .unwrap_or_else(|e| panic!("server {label} did not answer: {e}"));
-    assert!(response.status().is_success(), "server {label} answered {}", response.status());
+        .map_err(|e| describe(&e))?;
 
-    let body = response
-        .bytes()
-        .unwrap_or_else(|e| panic!("could not read server {label}'s answer: {e}"));
-    assert_eq!(body.len(), ELEMENT_LEN, "server {label}'s answer has the wrong length");
-    EvaluationElement::deserialize(&body)
-        .unwrap_or_else(|_| panic!("server {label}'s answer is not a valid group element"))
+    let status = response.status();
+    if status != StatusCode::OK {
+        return Err(format!("HTTP status {status}"));
+    }
+    let body = response.bytes().map_err(|e| describe(&e))?;
+    if body.len() != ELEMENT_LEN {
+        return Err(format!("answer is {} bytes, expected {ELEMENT_LEN}", body.len()));
+    }
+    EvaluationElement::deserialize(&body).map_err(|_| "answer is not a valid group element".into())
 }
 
 /// One OPRF round: blinds `input`, has the server apply its key, and finalizes to 64 bytes.
+/// On failure, returns the message to print, e.g. "server B at http://...: HTTP status 400".
 ///
 /// `blind` draws a fresh random number from the operating system (`OsRng`) on every call,
 /// so the same input sent twice looks different to the server each time.
-fn oprf_round(http: &Client, label: &str, url: &str, input: &[u8]) -> Vec<u8> {
-    let blind = OprfClient::<Ristretto255>::blind(input, &mut OsRng).expect("cannot blind input");
-    let evaluated = evaluate_at(http, label, url, &blind.message);
+fn oprf_round(http: &Client, label: &str, url: &str, input: &[u8]) -> Result<Vec<u8>, String> {
+    let server_error = |reason: String| format!("server {label} at {url}: {reason}");
+
+    let blind = OprfClient::<Ristretto255>::blind(input, &mut OsRng)
+        .map_err(|e| format!("cannot blind input for server {label}: {e:?}"))?;
+    let evaluated = evaluate_at(http, url, &blind.message).map_err(server_error)?;
     let output = blind
         .state
         .finalize(input, &evaluated)
-        .unwrap_or_else(|_| panic!("cannot finalize with server {label}'s answer"));
-    output.to_vec()
+        .map_err(|e| server_error(format!("cannot finalize with its answer: {e:?}")))?;
+    Ok(output.to_vec())
 }
 
 /// Computes the 64-byte match code `z` of `x`: first with A's key, then with B's key.
-fn match_code(http: &Client, url_a: &str, url_b: &str, x: &[u8]) -> Vec<u8> {
+fn match_code(http: &Client, url_a: &str, url_b: &str, x: &[u8]) -> Result<Vec<u8>, String> {
     // y depends on x and A's key. It never leaves this function: never sent, never printed.
-    let y = oprf_round(http, "A", url_a, x);
+    let y = oprf_round(http, "A", url_a, x)?;
     // z depends on y and B's key, so it needs both servers.
     oprf_round(http, "B", url_b, &y)
 }
@@ -126,12 +150,21 @@ fn equal_groups(codes: &[Vec<u8>]) -> Vec<Vec<usize>> {
     groups
 }
 
-fn main() {
+fn main() -> ExitCode {
     let Command::Match { server_a, server_b, names } = Cli::parse().command;
-    let http = Client::new();
+
+    // Plain HTTP to 127.0.0.1 only (no TLS). 5 s so a hung server cannot block forever.
+    let http = match Client::builder().timeout(Duration::from_secs(5)).build() {
+        Ok(http) => http,
+        Err(e) => {
+            eprintln!("error: cannot create HTTP client: {}", describe(&e));
+            return ExitCode::FAILURE;
+        }
+    };
 
     // Compute every code first, then print: nothing is printed unless every name got its code.
-    let codes: Vec<Vec<u8>> = names
+    // On the first failure, print only to stderr and exit with status 1.
+    let codes: Result<Vec<Vec<u8>>, String> = names
         .iter()
         .map(|name| {
             // x = prefix + the name exactly as typed, as UTF-8 bytes.
@@ -139,6 +172,13 @@ fn main() {
             match_code(&http, &server_a, &server_b, &x)
         })
         .collect();
+    let codes = match codes {
+        Ok(codes) => codes,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     // One line per name: index, name (padded so the codes line up), first 8 hex characters.
     //   1  Anna Schmidt  3f9a1c2e
@@ -160,4 +200,6 @@ fn main() {
             .collect();
         println!("equal: {}", text.join(" "));
     }
+
+    ExitCode::SUCCESS
 }
