@@ -1,5 +1,6 @@
 //! Tests T1 to T6 from PLAN.md.
 
+use rand_core::OsRng;
 use voprf::{Group, OprfClient, OprfServer, Ristretto255};
 
 fn from_hex(s: &str) -> Vec<u8> {
@@ -76,5 +77,35 @@ fn t1_rfc9497_vectors() {
 
         let output = blinded.state.finalize(&input, &evaluated).unwrap();
         assert_eq!(output.to_vec(), from_hex(v.output), "vector {}: Output", i + 1);
+    }
+}
+
+/// Blinding with a random number and taking it back out gives the same code as computing it
+/// directly from `x`: `(point(x) · r) · key / r == point(x) · key`.
+///
+/// For each name, `OprfServer::evaluate` computes the code directly from `x`. Then the name is
+/// blinded three times with a fresh random number each time, and each round must finalize to that
+/// same code, while what the server receives is different every time.
+#[test]
+fn blinding_cancels_out() {
+    let server = OprfServer::<Ristretto255>::new(&mut OsRng).unwrap();
+
+    for name in ["Anna Schmidt", "Anna Schmid"] {
+        let x = [b"siegel-poc-v1|".as_slice(), name.as_bytes()].concat();
+        let direct = server.evaluate(&x).unwrap();
+
+        let mut received = Vec::new();
+        for _ in 0..3 {
+            let blind = OprfClient::<Ristretto255>::blind(&x, &mut OsRng).unwrap();
+            let evaluated = server.blind_evaluate(&blind.message);
+            let code = blind.state.finalize(&x, &evaluated).unwrap();
+
+            assert_eq!(code, direct, "{name}: blinded code differs from direct code");
+            received.push(blind.message.serialize().to_vec());
+        }
+
+        assert_ne!(received[0], received[1], "{name}: server saw the same value twice");
+        assert_ne!(received[1], received[2], "{name}: server saw the same value twice");
+        assert_ne!(received[0], received[2], "{name}: server saw the same value twice");
     }
 }
