@@ -61,8 +61,8 @@ fn t1_rfc9497_vectors() {
         let input = from_hex(v.input);
         let blind = Ristretto255::deserialize_scalar(&from_hex(v.blind)).unwrap();
 
-        let blinded = OprfClient::<Ristretto255>::deterministic_blind_unchecked(&input, blind)
-            .unwrap();
+        let blinded =
+            OprfClient::<Ristretto255>::deterministic_blind_unchecked(&input, blind).unwrap();
         assert_eq!(
             blinded.message.serialize().to_vec(),
             from_hex(v.blinded_element),
@@ -79,7 +79,12 @@ fn t1_rfc9497_vectors() {
         );
 
         let output = blinded.state.finalize(&input, &evaluated).unwrap();
-        assert_eq!(output.to_vec(), from_hex(v.output), "vector {}: Output", i + 1);
+        assert_eq!(
+            output.to_vec(),
+            from_hex(v.output),
+            "vector {}: Output",
+            i + 1
+        );
     }
 }
 
@@ -103,13 +108,25 @@ fn blinding_cancels_out() {
             let evaluated = server.blind_evaluate(&blind.message);
             let code = blind.state.finalize(&x, &evaluated).unwrap();
 
-            assert_eq!(code, direct, "{name}: blinded code differs from direct code");
+            assert_eq!(
+                code, direct,
+                "{name}: blinded code differs from direct code"
+            );
             received.push(blind.message.serialize().to_vec());
         }
 
-        assert_ne!(received[0], received[1], "{name}: server saw the same value twice");
-        assert_ne!(received[1], received[2], "{name}: server saw the same value twice");
-        assert_ne!(received[0], received[2], "{name}: server saw the same value twice");
+        assert_ne!(
+            received[0], received[1],
+            "{name}: server saw the same value twice"
+        );
+        assert_ne!(
+            received[1], received[2],
+            "{name}: server saw the same value twice"
+        );
+        assert_ne!(
+            received[0], received[2],
+            "{name}: server saw the same value twice"
+        );
     }
 }
 
@@ -126,7 +143,9 @@ impl Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let mut log = String::new();
-        self.stdout.read_to_string(&mut log).expect("cannot read server stdout");
+        self.stdout
+            .read_to_string(&mut log)
+            .expect("cannot read server stdout");
         log
     }
 }
@@ -149,7 +168,9 @@ fn start_server(name: &str) -> Server {
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
 
     let mut line = String::new();
-    stdout.read_line(&mut line).expect("cannot read server stdout");
+    stdout
+        .read_line(&mut line)
+        .expect("cannot read server stdout");
     let prefix = format!("[{name}] listening on ");
     let addr = line
         .trim_end()
@@ -192,8 +213,11 @@ fn t2_same_name_matches() {
 #[test]
 fn t3_different_names_do_not_match() {
     let (a, b) = (start_server("A"), start_server("B"));
-    let (status, stdout, stderr) =
-        run_client(&a.url, &b.url, &["Anna Schmidt", "Anna Schmid", "anna schmidt"]);
+    let (status, stdout, stderr) = run_client(
+        &a.url,
+        &b.url,
+        &["Anna Schmidt", "Anna Schmid", "anna schmidt"],
+    );
 
     assert!(status.success(), "exit {status}, stderr: {stderr}");
     assert_eq!(last_line(&stdout), "equal: none", "stdout:\n{stdout}");
@@ -209,8 +233,14 @@ fn t4_no_code_without_both_servers() {
         };
         let (status, stdout, stderr) = run_client(&a.url, &b.url, &["Anna Schmidt"]);
 
-        assert!(!status.success(), "server {stopped} stopped: client exited 0");
-        assert_eq!(stdout, "", "server {stopped} stopped: client printed to stdout");
+        assert!(
+            !status.success(),
+            "server {stopped} stopped: client exited 0"
+        );
+        assert_eq!(
+            stdout, "",
+            "server {stopped} stopped: client printed to stdout"
+        );
         assert!(
             stderr.contains(&format!("server {stopped} at ")),
             "server {stopped} stopped: stderr does not name it: {stderr}"
@@ -231,7 +261,10 @@ fn t5_server_sees_fresh_values() {
         .filter_map(|l| l.strip_prefix("[A] received "))
         .collect();
     assert_eq!(received.len(), 2, "A's log:\n{log}");
-    assert_ne!(received[0], received[1], "A saw the same value twice:\n{log}");
+    assert_ne!(
+        received[0], received[1],
+        "A saw the same value twice:\n{log}"
+    );
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -240,7 +273,12 @@ fn to_hex(bytes: &[u8]) -> String {
 
 #[test]
 fn t6_servers_never_see_names() {
-    let names = ["Anna Schmidt", "Anna Schmidt", "Anna Schmid", "anna schmidt"];
+    let names = [
+        "Anna Schmidt",
+        "Anna Schmidt",
+        "Anna Schmid",
+        "anna schmidt",
+    ];
     let (mut a, mut b) = (start_server("A"), start_server("B"));
     let (status, _, stderr) = run_client(&a.url, &b.url, &names[..2]);
     assert!(status.success(), "exit {status}, stderr: {stderr}");
@@ -250,7 +288,10 @@ fn t6_servers_never_see_names() {
     let logs = [("A", a.stop_and_read_log()), ("B", b.stop_and_read_log())];
     // Both logs must hold the requests, or the search below would pass trivially.
     for (server, log) in &logs {
-        assert!(log.contains("received "), "{server}'s log has no requests:\n{log}");
+        assert!(
+            log.contains("received "),
+            "{server}'s log has no requests:\n{log}"
+        );
     }
 
     for name in names {
@@ -263,7 +304,10 @@ fn t6_servers_never_see_names() {
         ];
         for (server, log) in &logs {
             for f in &forbidden {
-                assert!(!log.contains(f.as_str()), "{server}'s log contains {f:?}:\n{log}");
+                assert!(
+                    !log.contains(f.as_str()),
+                    "{server}'s log contains {f:?}:\n{log}"
+                );
             }
         }
     }

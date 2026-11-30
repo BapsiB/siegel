@@ -35,7 +35,9 @@ const DOMAIN_PREFIX: &[u8] = b"siegel-poc-v1|";
 const SHOWN_HEX: usize = 8;
 
 #[derive(Parser)]
-#[command(about = "Client for the Siegel proof of concept of the two-server OPRF (fictitious data only)")]
+#[command(
+    about = "Client for the Siegel proof of concept of the two-server OPRF (fictitious data only)"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -98,7 +100,10 @@ fn evaluate_at(
     }
     let body = response.bytes().map_err(|e| describe(&e))?;
     if body.len() != ELEMENT_LEN {
-        return Err(format!("answer is {} bytes, expected {ELEMENT_LEN}", body.len()));
+        return Err(format!(
+            "answer is {} bytes, expected {ELEMENT_LEN}",
+            body.len()
+        ));
     }
     EvaluationElement::deserialize(&body).map_err(|_| "answer is not a valid group element".into())
 }
@@ -151,7 +156,11 @@ fn equal_groups(codes: &[Vec<u8>]) -> Vec<Vec<usize>> {
 }
 
 fn main() -> ExitCode {
-    let Command::Match { server_a, server_b, names } = Cli::parse().command;
+    let Command::Match {
+        server_a,
+        server_b,
+        names,
+    } = Cli::parse().command;
 
     // Plain HTTP to 127.0.0.1 only (no TLS). 5 s so a hung server cannot block forever.
     let http = match Client::builder().timeout(Duration::from_secs(5)).build() {

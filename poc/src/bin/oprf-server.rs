@@ -63,8 +63,12 @@ async fn evaluate(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
 async fn main() {
     let args = Args::parse();
 
-    let server = OprfServer::<Ristretto255>::new(&mut OsRng).expect("failed to create the OPRF key");
-    let state = Arc::new(AppState { name: args.name, server });
+    let server =
+        OprfServer::<Ristretto255>::new(&mut OsRng).expect("failed to create the OPRF key");
+    let state = Arc::new(AppState {
+        name: args.name,
+        server,
+    });
 
     // 127.0.0.1 only, never 0.0.0.0.
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, args.port));
