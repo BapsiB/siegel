@@ -6,12 +6,18 @@ use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use rand_core::OsRng;
 use voprf::{Group, OprfClient, OprfServer, Ristretto255};
 
+/// Parses a hex string, such as the RFC test vectors, into bytes. Panics on invalid hex.
 fn from_hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "odd-length hex");
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("invalid hex"))
         .collect()
+}
+
+/// Lowercase hex of `bytes`, the format the servers log in, so T6 can search the logs for it.
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// One OPRF-mode test vector.
@@ -51,6 +57,8 @@ const VECTORS: [Vector; 2] = [
     },
 ];
 
+/// T1: `voprf` reproduces both RFC 9497 vectors step by step: the key from the seed, the
+/// blinded element, the server's evaluation and the final output.
 #[test]
 fn t1_rfc9497_vectors() {
     let server =
@@ -201,6 +209,7 @@ fn last_line(stdout: &str) -> &str {
     stdout.lines().last().unwrap_or("")
 }
 
+/// T2: the same name typed twice gets the same code.
 #[test]
 fn t2_same_name_matches() {
     let (a, b) = (start_server("A"), start_server("B"));
@@ -210,6 +219,7 @@ fn t2_same_name_matches() {
     assert_eq!(last_line(&stdout), "equal: 1=2", "stdout:\n{stdout}");
 }
 
+/// T3: names that differ by one letter or only by case get different codes.
 #[test]
 fn t3_different_names_do_not_match() {
     let (a, b) = (start_server("A"), start_server("B"));
@@ -223,6 +233,8 @@ fn t3_different_names_do_not_match() {
     assert_eq!(last_line(&stdout), "equal: none", "stdout:\n{stdout}");
 }
 
+/// T4: with server A stopped, then with server B stopped, the client prints no code, exits
+/// with an error and names the server that failed.
 #[test]
 fn t4_no_code_without_both_servers() {
     for stopped in ["A", "B"] {
@@ -248,6 +260,8 @@ fn t4_no_code_without_both_servers() {
     }
 }
 
+/// T5: the same name sent twice reaches server A as two different values, because each blind
+/// uses a fresh random number.
 #[test]
 fn t5_server_sees_fresh_values() {
     let (mut a, b) = (start_server("A"), start_server("B"));
@@ -267,10 +281,7 @@ fn t5_server_sees_fresh_values() {
     );
 }
 
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
+/// T6: neither server's log contains any name or any `x`, as text or as hex.
 #[test]
 fn t6_servers_never_see_names() {
     let names = [

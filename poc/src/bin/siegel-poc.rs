@@ -59,6 +59,7 @@ enum Command {
     },
 }
 
+/// Lowercase hex of `bytes`, used to print the codes.
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -155,6 +156,8 @@ fn equal_groups(codes: &[Vec<u8>]) -> Vec<Vec<usize>> {
     groups
 }
 
+/// Runs `match`: computes the code of every name, then prints one line per name and the
+/// `equal:` line. If any server fails, prints only the error to stderr and exits with 1.
 fn main() -> ExitCode {
     let Command::Match {
         server_a,

@@ -30,15 +30,20 @@ struct Args {
     port: u16,
 }
 
+/// Shared by every request: the name for the log lines and the server's OPRF key.
 struct AppState {
     name: String,
     server: OprfServer<Ristretto255>,
 }
 
+/// Lowercase hex of `bytes`, the format of the `received` log lines.
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// `POST /evaluate`: logs every body in hex, valid or not. If the body is exactly one valid
+/// 32-byte blinded element, answers with the server's key applied to it (32 bytes);
+/// otherwise answers 400.
 async fn evaluate(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     println!("[{}] received {}", state.name, to_hex(&body));
 
@@ -59,6 +64,8 @@ async fn evaluate(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         .into_response()
 }
 
+/// Creates a fresh random key, listens on 127.0.0.1:`--port`, prints the `listening` line,
+/// then serves `POST /evaluate` until the process is killed.
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
